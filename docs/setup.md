@@ -4,7 +4,7 @@ Run these commands from the repository root. The API and playground bind to loop
 
 ## Install prerequisites
 
-Install [Bun](https://bun.sh/docs/installation) and [just](https://just.systems/man/en/chapter_4.html). Install at least one CLI backend using the [OpenCode installation instructions](https://opencode.ai/docs/) the [official Codex CLI instructions](https://developers.openai.com/codex/cli/), or the [Claude Code setup guide](https://code.claude.com/docs/en/setup). The API starts without every CLI, but requests need the selected backend installed and authenticated.
+Install [Bun](https://bun.sh/docs/installation) and [just](https://just.systems/man/en/chapter_4.html). Install at least one CLI backend using the [OpenCode installation instructions](https://opencode.ai/docs/) the [official Codex CLI instructions](https://developers.openai.com/codex/cli/), or the [Claude Code setup guide](https://code.claude.com/docs/en/setup). The `zcode` provider needs no CLI. It needs a Z.ai Coding Plan API key, which it reads from ZCode's config. The API starts without every backend, but requests need the selected backend installed and authenticated.
 
 Check your tools and install the locked project dependencies:
 
@@ -39,6 +39,8 @@ The Codex adapter requires `exec --ephemeral --ignore-user-config --skip-git-rep
 
 The Claude Code adapter requires `--print --safe-mode --tools "" --strict-mcp-config --no-session-persistence --system-prompt --input-format stream-json --output-format stream-json --verbose`, plus `--model` and `--effort` when set. It sends the image as a base64 block in a stream-json user message on stdin.
 
+The ZCode adapter starts no ZCode process. It sends one Anthropic Messages API request to the Z.ai Coding Plan endpoint that ZCode uses, `https://api.z.ai/api/anthropic/v1/messages`, with the image inline. It sends no tool definitions. When a reasoning effort is set, it sends `thinking: {type: "enabled"}` and `output_config: {effort}`, the same fields ZCode sends.
+
 ## Authenticate a provider
 
 Authenticate under the same OS account that will run the API. Follow [OpenCode's authentication instructions](https://opencode.ai/docs/cli/#auth) for its supported providers:
@@ -60,6 +62,8 @@ On a host without a browser, use `codex login --device-auth`. Codex reuses its s
 
 For Claude Code, sign in once with `claude` and follow the login prompt, or run `claude setup-token` on a host without a browser. The adapter reads credentials from `~/.claude`, or from `CLAUDE_CONFIG_DIR` when set. Requests count against that account's Claude subscription or API usage.
 
+For ZCode, configure the Z.ai Coding Plan provider in the ZCode app. On each request the adapter reads the key, base URL, and image-capable models of `builtin:zai-coding-plan` from `~/.zcode/v2/config.json`, so ZCode does not need to be running. A key changed in ZCode applies on the next request. Set `ZCODE_API_KEY` to use a key without ZCode installed, `ZCODE_CONFIG_PATH` for a config in another location, `ZCODE_PROVIDER_ID` for another Anthropic-compatible ZCode provider, or `ZCODE_BASE_URL` to override the endpoint. Requests count against the Coding Plan allowance. The Lite (`*-start-plan`) providers require ZCode's desktop authentication and do not work.
+
 Choose a provider account and model that accept images. Provider credentials authenticate the CLI to its model provider. `API_TOKEN` below authenticates callers to this API and is a separate secret.
 
 ## Create local configuration
@@ -80,19 +84,19 @@ This command refuses to overwrite an existing `.env`. If you already have one, e
 
 Review these settings before starting:
 
-| Setting                                   | What to configure                                                                                                             |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `DEFAULT_PROVIDER`                        | `opencode` by default. Set `codex` or `claude` if that is your installed backend.                                             |
-| `HOST`                                    | Keep `127.0.0.1`. Only `127.0.0.1` and `localhost` pass validation.                                                           |
-| `PORT`                                    | API port, default `3000`. Choose an unused port.                                                                              |
-| `WEB_PORT`                                | Playground port, default `27182`. Choose a different unused port.                                                             |
-| `API_TOKEN`                               | Random secret of at least 32 characters.                                                                                      |
-| `OPENCODE_BIN`, `CODEX_BIN`, `CLAUDE_BIN` | Executable names on `PATH`, or absolute paths to compatible CLIs.                                                             |
-| `DEFAULT_MODEL`                           | Optional model ID. OpenCode IDs use `provider/model`; Codex uses its model ID; Claude Code accepts an alias or full model ID. |
-| `DEFAULT_REASONING_EFFORT`                | Optional effort supported by the selected model. Leave empty initially.                                                       |
-| `ALLOWED_MODELS`                          | Optional comma-separated model IDs. When set, supply an allowed model per request or through `DEFAULT_MODEL`.                 |
-| `JOB_DATA_DIR`                            | Optional private directory for job data. Defaults to `~/.local/state/vision-api/jobs`.                                        |
-| `CORS_ORIGINS`                            | Leave empty for the playground proxy. Direct browser clients need exact origins without paths or trailing slashes.            |
+| Setting                                   | What to configure                                                                                                                                                |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEFAULT_PROVIDER`                        | `opencode` by default. Set `codex`, `claude`, or `zcode` if that is your installed backend.                                                                      |
+| `HOST`                                    | Keep `127.0.0.1`. Only `127.0.0.1` and `localhost` pass validation.                                                                                              |
+| `PORT`                                    | API port, default `3000`. Choose an unused port.                                                                                                                 |
+| `WEB_PORT`                                | Playground port, default `27182`. Choose a different unused port.                                                                                                |
+| `API_TOKEN`                               | Random secret of at least 32 characters.                                                                                                                         |
+| `OPENCODE_BIN`, `CODEX_BIN`, `CLAUDE_BIN` | Executable names on `PATH`, or absolute paths to compatible CLIs.                                                                                                |
+| `DEFAULT_MODEL`                           | Optional model ID. OpenCode IDs use `provider/model`; Codex uses its model ID; Claude Code accepts an alias or full model ID; ZCode defaults to `GLM-5.3-Flash`. |
+| `DEFAULT_REASONING_EFFORT`                | Optional effort supported by the selected model. Leave empty initially.                                                                                          |
+| `ALLOWED_MODELS`                          | Optional comma-separated model IDs. When set, supply an allowed model per request or through `DEFAULT_MODEL`.                                                    |
+| `JOB_DATA_DIR`                            | Optional private directory for job data. Defaults to `~/.local/state/vision-api/jobs`.                                                                           |
+| `CORS_ORIGINS`                            | Leave empty for the playground proxy. Direct browser clients need exact origins without paths or trailing slashes.                                               |
 
 The remaining limits and timeout settings are documented in [.env.example](../.env.example). Completed job results persist for 24 hours by default. Choose a job directory writable by the service account.
 

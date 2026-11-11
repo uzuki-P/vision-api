@@ -1,4 +1,5 @@
-export type Provider = "opencode" | "codex" | "claude";
+export const providers = ["opencode", "codex", "claude", "zcode"] as const;
+export type Provider = (typeof providers)[number];
 export type ModelChoice = {
   id: string;
   label: string;

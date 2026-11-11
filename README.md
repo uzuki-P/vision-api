@@ -1,6 +1,6 @@
 # Vision API
 
-A small REST service for sending an instruction and image to OpenCode, Codex, or Claude Code CLI. It binds to `127.0.0.1`, requires a bearer token for API calls, and does not keep uploaded images after each request.
+A small REST service for sending an instruction and image to OpenCode, Codex, or Claude Code CLI, or to the Z.ai Coding Plan that ZCode uses. It binds to `127.0.0.1`, requires a bearer token for API calls, and does not keep uploaded images after each request.
 
 ## Setup
 
@@ -31,11 +31,11 @@ journalctl --user -u vision-api -f
 
 The unit is linked from `deploy/vision-api.service` under `~/.config/systemd/user/`. After changing `.env`, restart the service. `just service-restart` reloads the unit, restarts the service, and prints its status. `just service-stop` stops it. `just service-update` runs `git pull --ff-only` and `bun install --frozen-lockfile` in the service's working directory, then restarts the service. It works from any worktree. The local `.env` contains the API token and selected port. Keep it private.
 
-Edit `.env` to change the defaults. `DEFAULT_MODEL` and `DEFAULT_REASONING_EFFORT` can stay empty to use the CLI's defaults. Codex runs with `--ignore-user-config`, so this endpoint does not load model settings from its user `config.toml`. OpenCode uses its model variant for reasoning effort and returns 400 `invalid_reasoning_effort` when the model has no variant with that name. Codex uses `model_reasoning_effort`. Claude Code uses `--effort` and ignores values it does not recognize. Not every model accepts every effort value.
+Edit `.env` to change the defaults. `DEFAULT_MODEL` and `DEFAULT_REASONING_EFFORT` can stay empty to use the CLI's defaults. Codex runs with `--ignore-user-config`, so this endpoint does not load model settings from its user `config.toml`. OpenCode uses its model variant for reasoning effort and returns 400 `invalid_reasoning_effort` when the model has no variant with that name. Codex uses `model_reasoning_effort`. Claude Code uses `--effort` and ignores values it does not recognize. ZCode accepts the model's listed efforts, `low`, `high`, and `max` for `GLM-5.3-Flash`, and returns 400 `invalid_reasoning_effort` for others. Not every model accepts every effort value.
 
 You can also select these fields per request. Set `ALLOWED_MODELS` to a comma-separated list before sharing the service if callers should be limited to specific models.
 
-OpenCode runs a private server per request with all agent tools denied and temporary home, config, and data directories, including for its session history. See [OpenCode v2](#opencode-v2). Codex runs with its read-only sandbox, an ephemeral session, and a fresh temporary working directory. Claude Code runs in safe mode with no tools, no MCP servers, no session persistence, and its own short system prompt. It receives the image inline through `--input-format stream-json`, so it needs no file access. The service removes each request's temporary files when the CLI exits. The selected model provider still receives the instruction and image, and its own data retention rules apply.
+OpenCode runs a private server per request with all agent tools denied and temporary home, config, and data directories, including for its session history. See [OpenCode v2](#opencode-v2). Codex runs with its read-only sandbox, an ephemeral session, and a fresh temporary working directory. Claude Code runs in safe mode with no tools, no MCP servers, no session persistence, and its own short system prompt. It receives the image inline through `--input-format stream-json`, so it needs no file access. ZCode makes one HTTP request with the image inline and no tools, and writes nothing to disk. The service removes each request's temporary files when the CLI exits. The selected model provider still receives the instruction and image, and its own data retention rules apply.
 
 Codex is a shell-capable agent CLI. Its read-only sandbox prevents writes, but it is not a substitute for running the service in an isolated OS account or container if callers are not fully trusted. OpenCode's and Claude Code's tools are disabled for this endpoint.
 
@@ -70,7 +70,7 @@ To let a browser page call the API directly instead of through the proxy, add th
 
 - `instruction`: task for the model
 - `image`: PNG, JPEG, WebP, or GIF image
-- `provider`: optional `opencode`, `codex`, or `claude`
+- `provider`: optional `opencode`, `codex`, `claude`, or `zcode`
 - `model`: optional model ID
 - `reasoning_effort`: optional provider effort or variant
 
@@ -90,7 +90,7 @@ curl "https://vision-api.ts.uzuki-p.my.id/v1/jobs/JOB_ID" \
 
 The scan pipeline uses Effect v4 RC. Both endpoints share the same JSON validation and provider error handling. Effect releases the temporary image directory after each provider attempt, including failures.
 
-The API entry point is `server.ts`. HTTP routes and authentication live in `src/http.ts`; `src/input.ts` validates uploads; `src/jobs.ts` stores and schedules jobs. `src/scan.ts` runs the shared Effect workflow. `src/providers.ts` contains the OpenCode, Codex, and Claude Code adapters, `src/opencode.ts` manages the private OpenCode server, and `src/cli.ts` handles subprocess limits. `src/env.ts` validates server settings at startup with t3-env and Zod; `src/web-env.ts` validates the playground ports and optional token. The Solid playground lives under `web/`. Its model, image, result, history, and request log components are in `web/src/components/`, and `web/src/useScanJob.ts` owns submission, polling, and the run history.
+The API entry point is `server.ts`. HTTP routes and authentication live in `src/http.ts`; `src/input.ts` validates uploads; `src/jobs.ts` stores and schedules jobs. `src/scan.ts` runs the shared Effect workflow. `src/providers.ts` contains the OpenCode, Codex, Claude Code, and ZCode adapters, `src/zcode.ts` reads ZCode's provider config, `src/opencode.ts` manages the private OpenCode server, and `src/cli.ts` handles subprocess limits. `src/env.ts` validates server settings at startup with t3-env and Zod; `src/web-env.ts` validates the playground ports and optional token. The Solid playground lives under `web/`. Its model, image, result, history, and request log components are in `web/src/components/`, and `web/src/useScanJob.ts` owns submission, polling, and the run history.
 
 Run `bun run check` for Oxlint, TypeScript, and the web build, `bun test` for the slow job and startup validation tests, and `bun run format:check` for formatting. `bun run lint` runs Oxlint's default correctness rules and fails on warnings. `bun run lint:fix` applies safe lint fixes. The shared configuration is `.oxlintrc.json`.
 
@@ -118,7 +118,7 @@ The model must return a JSON object. The API validates and parses it before retu
 
 `GET /healthz` reports service health. `GET /v1/providers` lists configured defaults and requires the bearer token.
 
-`GET /v1/models` also requires the bearer token. Add `?provider=opencode`, `?provider=codex`, or `?provider=claude` to choose a provider. Each model entry includes `id`, `label`, `group`, and `reasoning_efforts`. OpenCode lists enabled image-capable models from providers with stored OpenCode credentials. It leaves out OpenCode's free-tier models, which reject requests from outside the OpenCode apps. Codex lists visible models in the installed CLI catalog. Claude Code has no listing command, so the service returns its `fable`, `opus`, `sonnet`, and `haiku` aliases, which resolve to the latest model in each family. The response is cached for five minutes.
+`GET /v1/models` also requires the bearer token. Add `?provider=opencode`, `?provider=codex`, `?provider=claude`, or `?provider=zcode` to choose a provider. Each model entry includes `id`, `label`, `group`, and `reasoning_efforts`. OpenCode lists enabled image-capable models from providers with stored OpenCode credentials. It leaves out OpenCode's free-tier models, which reject requests from outside the OpenCode apps. Codex lists visible models in the installed CLI catalog. Claude Code has no listing command, so the service returns its `fable`, `opus`, `sonnet`, and `haiku` aliases, which resolve to the latest model in each family. ZCode lists the image-capable models of its configured provider, `GLM-5.3-Flash` by default. The response is cached for five minutes.
 
 Example:
 

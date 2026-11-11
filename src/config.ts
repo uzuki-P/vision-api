@@ -1,7 +1,7 @@
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { env } from "./env";
-import { HttpError, type Provider } from "./types";
+import { HttpError, providers, type Provider } from "./types";
 
 export const apiToken = env.API_TOKEN;
 export const host = env.HOST;
@@ -25,10 +25,12 @@ export const claudeBin = env.CLAUDE_BIN;
 export const allowedModels = new Set(env.ALLOWED_MODELS);
 export const corsOrigins = new Set(env.CORS_ORIGINS);
 
+export const providerNames = "opencode, codex, claude, or zcode";
+
 export function parseProvider(value: string): Provider {
-  if (value === "opencode" || value === "codex" || value === "claude")
-    return value;
-  throw new Error("Provider must be opencode, codex, or claude");
+  if ((providers as readonly string[]).includes(value))
+    return value as Provider;
+  throw new Error(`Provider must be ${providerNames}`);
 }
 
 export function validateModel(model: string): void {

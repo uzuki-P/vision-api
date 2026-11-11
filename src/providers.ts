@@ -2,6 +2,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { claudeBin, codexBin, openCodeBin } from "./config";
 import { runCli } from "./cli";
+import { defaultZcodeModel, loadZcodeProvider } from "./zcode";
 import {
   isUsableModel,
   withOpenCodeServer,
@@ -10,6 +11,7 @@ import {
 import {
   HttpError,
   ProviderOutputTooLarge,
+  ProviderTimeout,
   type ImageInput,
   type ProviderOutput,
   type TokenUsage,
@@ -214,7 +216,7 @@ export async function runClaude(
     "--strict-mcp-config",
     "--no-session-persistence",
     "--system-prompt",
-    "You are a vision extraction assistant. Analyze only the attached image and caller instruction. Return one JSON object. Never use tools.",
+    visionSystemPrompt,
     "--input-format",
     "stream-json",
     "--output-format",
@@ -250,7 +252,123 @@ export async function runClaude(
   return { text: response, tokenUsage: parseClaudeUsage(result.usage) };
 }
 
-// Some Claude models wrap JSON in a markdown fence despite the instruction.
+const visionSystemPrompt =
+  "You are a vision extraction assistant. Analyze only the attached image and caller instruction. Return one JSON object. Never use tools.";
+const zcodeMaxOutputTokens = 32_000;
+const maxZcodeResponseBytes = 4_000_000;
+
+export async function runZcode(
+  input: { requestId: string; model: string; effort: string },
+  image: ImageInput,
+  prompt: string,
+  timeoutMs: number,
+): Promise<ProviderOutput> {
+  const provider = await loadZcodeProvider();
+  const requested = (input.model || defaultZcodeModel).toLowerCase();
+  const model = provider.models.find(
+    (entry) => entry.id.toLowerCase() === requested,
+  );
+  if (!model)
+    throw new HttpError(
+      400,
+      "model_unavailable",
+      `ZCode has no image model ${input.model || defaultZcodeModel}`,
+    );
+  if (input.effort && !model.efforts.includes(input.effort))
+    throw new HttpError(
+      400,
+      "invalid_reasoning_effort",
+      `${model.id} does not support reasoning_effort ${input.effort}`,
+    );
+
+  // ZCode sets reasoning the same way: thinking enabled plus an effort level.
+  const body: Record<string, unknown> = {
+    model: model.id,
+    max_tokens: Math.min(
+      model.maxOutput ?? zcodeMaxOutputTokens,
+      zcodeMaxOutputTokens,
+    ),
+    system: visionSystemPrompt,
+    messages: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: image.mime,
+              data: Buffer.from(image.bytes).toString("base64"),
+            },
+          },
+          { type: "text", text: prompt },
+        ],
+      },
+    ],
+  };
+  if (input.effort) {
+    body.thinking = { type: "enabled" };
+    body.output_config = { effort: input.effort };
+  }
+
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${provider.baseURL}/v1/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": provider.apiKey,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    text = await response.text();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      throw new ProviderTimeout();
+    throw error;
+  }
+  if (text.length > maxZcodeResponseBytes) throw new ProviderOutputTooLarge();
+  if (response.status === 429)
+    throw new HttpError(
+      429,
+      "provider_rate_limited",
+      "The Z.ai Coding Plan rejected the request for rate or quota limits",
+    );
+  if (!response.ok)
+    throw new Error(
+      `Z.ai returned HTTP ${response.status} for request ${input.requestId}`,
+    );
+  let message: Record<string, any>;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `Z.ai returned invalid JSON for request ${input.requestId}`,
+    );
+  }
+  const content: unknown[] = Array.isArray(message?.content)
+    ? message.content
+    : [];
+  const result = stripJsonFence(
+    content
+      .flatMap((block) => {
+        const part = block as Record<string, unknown>;
+        return part?.type === "text" && typeof part.text === "string"
+          ? [part.text]
+          : [];
+      })
+      .join("")
+      .trim(),
+  );
+  if (!result)
+    throw new Error(`Z.ai returned no text for request ${input.requestId}`);
+  return { text: result, tokenUsage: parseClaudeUsage(message.usage) };
+}
+
+// Some Claude and GLM models wrap JSON in a markdown fence despite the instruction.
 function stripJsonFence(text: string): string {
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n?```$/.exec(text);
   return fenced ? fenced[1].trim() : text;

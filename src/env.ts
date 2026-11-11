@@ -27,7 +27,7 @@ export const env = createEnv({
     MAX_CONCURRENT_REQUESTS: integer(2, 1, 16),
     MAX_REQUESTS_PER_MINUTE: integer(30, 1, 10_000),
     DEFAULT_PROVIDER: z
-      .enum(["opencode", "codex", "claude"])
+      .enum(["opencode", "codex", "claude", "zcode"])
       .default("opencode"),
     DEFAULT_MODEL: z
       .union([z.literal(""), z.string().regex(modelId)])
@@ -59,6 +59,10 @@ export const env = createEnv({
     OPENCODE_BIN: z.string().min(1).default("opencode"),
     CODEX_BIN: z.string().min(1).default("codex"),
     CLAUDE_BIN: z.string().min(1).default("claude"),
+    ZCODE_API_KEY: z.string().min(1).optional(),
+    ZCODE_BASE_URL: z.url().optional(),
+    ZCODE_CONFIG_PATH: z.string().optional(),
+    ZCODE_PROVIDER_ID: z.string().min(1).default("builtin:zai-coding-plan"),
     XDG_DATA_HOME: z.string().optional(),
     HOME: z.string().optional(),
   },

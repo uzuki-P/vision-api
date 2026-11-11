@@ -4,6 +4,7 @@ import path from "node:path";
 import { allowedModels, codexBin, requestTimeoutMs } from "./config";
 import { runCli } from "./cli";
 import { isUsableModel, withOpenCodeServer } from "./opencode";
+import { listZcodeModels } from "./zcode";
 import type { ModelChoice, Provider } from "./types";
 
 const modelListCache = new Map<
@@ -22,7 +23,14 @@ export async function listModels(provider: Provider): Promise<ModelChoice[]> {
       ? await listOpenCodeModels()
       : provider === "claude"
         ? listClaudeModels()
-        : await listCodexModels();
+        : provider === "zcode"
+          ? (await listZcodeModels()).map((model) => ({
+              id: model.id,
+              label: model.id,
+              group: "Z.ai Coding Plan (ZCode)",
+              reasoning_efforts: model.efforts,
+            }))
+          : await listCodexModels();
   const models =
     allowedModels.size > 0
       ? discovered.filter((model) => allowedModels.has(model.id))
