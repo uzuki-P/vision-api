@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { claudeBin, codexBin, openCodeBin } from "./config";
 import { runCli } from "./cli";
@@ -137,13 +137,7 @@ export async function runCodex(
   prompt: string,
   timeoutMs: number,
 ): Promise<ProviderOutput> {
-  const schemaPath = path.join(workDir, "output-schema.json");
   const outputPath = path.join(workDir, "model-output.json");
-  await writeFile(
-    schemaPath,
-    JSON.stringify({ type: "object", additionalProperties: true }),
-    { mode: 0o600 },
-  );
 
   const args = [
     "exec",
@@ -156,8 +150,6 @@ export async function runCodex(
     workDir,
     "--image",
     imagePath,
-    "--output-schema",
-    schemaPath,
     "--output-last-message",
     outputPath,
     "--json",
@@ -175,7 +167,7 @@ export async function runCodex(
   if (outputStat && outputStat.size > 1_000_000)
     throw new ProviderOutputTooLarge();
   const output = await readFile(outputPath, "utf8").catch(() => "");
-  const response = output.trim();
+  const response = stripJsonFence(output.trim());
   if (!response)
     throw new Error(`Codex returned no text for request ${input.requestId}`);
   return { text: response, tokenUsage: parseCodexUsage(cliOutput.stdout) };
